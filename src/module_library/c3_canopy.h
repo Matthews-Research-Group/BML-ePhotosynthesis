@@ -80,6 +80,7 @@ class c3_canopy : public direct_module
           Vcmax_Ea{get_input(input_quantities, "Vcmax_Ea")},
           windspeed{get_input(input_quantities, "windspeed")},
           windspeed_height{get_input(input_quantities, "windspeed_height")},
+          ephoto_fallback_used_op{get_op(output_quantities, "ephoto_fallback_used")},
           canopy_assimilation_molar_flux_op{get_op(output_quantities, "canopy_assimilation_molar_flux")},
           canopy_conductance_op{get_op(output_quantities, "canopy_conductance")},
           canopy_gross_assimilation_molar_flux_op{get_op(output_quantities, "canopy_gross_assimilation_molar_flux")},
@@ -162,6 +163,7 @@ class c3_canopy : public direct_module
     double const& windspeed;
     double const& windspeed_height;
 
+    double* ephoto_fallback_used_op;
     double* canopy_assimilation_molar_flux_op;
     double* canopy_conductance_op;
     double* canopy_gross_assimilation_molar_flux_op;

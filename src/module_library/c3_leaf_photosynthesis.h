@@ -71,6 +71,7 @@ class c3_leaf_photosynthesis : public direct_module
           exp_id{get_input(input_quantities, "exp_id")},
 
           // Get pointers to output quantities
+          ephoto_fallback_used_op{get_op(output_quantities, "ephoto_fallback_used")},
           Assim_op{get_op(output_quantities, "Assim")},
           Cc_op{get_op(output_quantities, "Cc")},
           Ci_op{get_op(output_quantities, "Ci")},
@@ -146,6 +147,7 @@ class c3_leaf_photosynthesis : public direct_module
     double const& exp_id;
 
     // Pointers to output quantities
+    double* ephoto_fallback_used_op;
     double* Assim_op;
     double* Cc_op;
     double* Ci_op;

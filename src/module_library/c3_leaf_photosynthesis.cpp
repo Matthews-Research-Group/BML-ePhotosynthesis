@@ -1,3 +1,4 @@
+#include "ephoto_fvcb_fallback.h"
 #include "ephoto_reduced_projection.h"
 #include <algorithm>
 #include <cmath>
@@ -68,6 +69,7 @@ string_vector c3_leaf_photosynthesis::get_inputs()
 string_vector c3_leaf_photosynthesis::get_outputs()
 {
     return {
+        "ephoto_fallback_used",
         "Assim",             // micromol / m^2 /s
         "Cc",                // micromol / mol
         "Ci",                // micromol / mol
@@ -145,7 +147,8 @@ void c3_leaf_photosynthesis::do_operation() const
     ephoto_ci_context ci_context;
     if(use_hint) ci_context.previous_ci=previous_leaf_hint.ci;
 
-    auto evaluate_gs = [=, &photo, &et, &ci_context](double current_gs) {
+    int selected_model=model_type;
+    auto evaluate_gs = [=, &photo, &et, &ci_context, &selected_model](double current_gs) {
         // 2. Solve Energy Balance with current g_s
         et = leaf_energy_balance(
             absorbed_longwave,
@@ -168,7 +171,7 @@ void c3_leaf_photosynthesis::do_operation() const
                 Jmax_at_25, Tp_at_25, RL_at_25, b0, b1, Gs_min, Catm,
                 atmospheric_pressure, O2, StomataWS, electrons_per_carboxylation,
                 electrons_per_oxygenation, beta_PSII, et.gbw_molar, exp_id,
-                model_type, &ci_context);
+                selected_model, &ci_context);
 
         return photo.Gs;
     };
@@ -178,10 +181,27 @@ void c3_leaf_photosynthesis::do_operation() const
             ambient_temperature,gbw_canopy,leafwidth,rh,windspeed,Catm,gs_minimum,StomataWS*b1)
         : ephoto_reduced_projection{};
     auto cached_gs=memoize_ephoto_leaf_trial(evaluate_gs,ci_context,et,photo,active_ephoto);
-    const auto result=solve_ephoto_leaf_with_joint(cached_gs,evaluate_gs,ci_context,et,photo,initial_stomatal_conductance,
-        gs_minimum,use_hint ? previous_leaf_hint.gs : std::numeric_limits<double>::quiet_NaN(),2*Catm,
-        "c3_leaf_photosynthesis",active_ephoto,!known_unsteady,true,&reduced);
-    if(active_ephoto) {
+    bool fallback_used=false;
+    auto primary=[&]() {
+        return solve_ephoto_leaf_with_joint(cached_gs,evaluate_gs,ci_context,et,photo,initial_stomatal_conductance,
+            gs_minimum,use_hint ? previous_leaf_hint.gs : std::numeric_limits<double>::quiet_NaN(),2*Catm,
+            "c3_leaf_photosynthesis",active_ephoto,!known_unsteady,true,&reduced);
+    };
+    auto fallback=[&]() {
+        selected_model=1;
+        ci_context.reset_for_cold_start();
+        previous_leaf_hint=ephoto_leaf_hint{};
+        auto result=solve_ephoto_leaf_gs(evaluate_gs,ci_context,initial_stomatal_conductance,
+            gs_minimum,NAN,"FvCB last resort",false,false);
+        for(double value:{photo.Assim,photo.Assim_conductance,photo.Cc,photo.Ci,photo.Cs,photo.GrossAssim,
+            photo.Gs,photo.RHs,photo.RL,photo.Rp,photo.residual,et.Deltat,et.gbw_molar,et.TransR,et.EPenman,et.EPriestly,et.RH_canopy})
+            if(!std::isfinite(value)) throw std::runtime_error("nonfinite FvCB leaf output");
+        return result;
+    };
+    const auto result=ephoto_with_fvcb_last_resort(primary,fallback,active_ephoto,fallback_used,
+        "scope=leaf exp_id="+std::to_string(exp_id)+" temp="+std::to_string(ambient_temperature)+" absorbed_ppfd="+std::to_string(absorbed_ppfd));
+    update(ephoto_fallback_used_op,fallback_used ? 1. : 0.);
+    if(active_ephoto && !fallback_used) {
         previous_leaf_hint={NAN,NAN,ambient_temperature,absorbed_ppfd/.85,rh,configuration,photo.penalty>=.01};
         if(photo.penalty<.01 && std::isfinite(photo.Ci) && std::abs(photo.residual)<=ephoto_ci_abs_tolerance) {
             previous_leaf_hint.ci=photo.Ci;

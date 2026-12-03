@@ -2,6 +2,8 @@
 #include "c3CanAC.h"
 #include "c3_canopy.h"
 #include <stdexcept>
+#include "ephoto_fvcb_fallback.h"
+#include <cmath>
 
 using BMLePhoto::c3_canopy;
 
@@ -79,6 +81,7 @@ string_vector c3_canopy::get_inputs()
 string_vector c3_canopy::get_outputs()
 {
     return {
+        "ephoto_fallback_used",
         "canopy_assimilation_molar_flux",
         "canopy_conductance",
         "canopy_gross_assimilation_molar_flux",
@@ -115,7 +118,7 @@ void c3_canopy::do_operation() const
         Tp_S,
         Vcmax_Ea};
 
-    canopy_photosynthesis_outputs const result = c3CanAC(
+    auto calculate=[&](int model) {return c3CanAC(
         tr_param,
         absorbed_longwave,
         temp,
@@ -131,7 +134,7 @@ void c3_canopy::do_operation() const
         electrons_per_carboxylation,
         electrons_per_oxygenation,
         exp_id,
-        static_cast<int>(c3_model_type),
+        model,
         gbw_canopy,
         gm_at_25,
         growth_respiration_fraction,
@@ -165,7 +168,22 @@ void c3_canopy::do_operation() const
         windspeed_height,
         static_cast<int>(lnfun),
         static_cast<int>(nlayers),
-        &leaf_history);
+        &leaf_history);};
+    bool fallback_used=false;
+    auto primary=[&]() {return calculate(static_cast<int>(c3_model_type));};
+    auto fallback=[&]() {
+        leaf_history=ephoto_canopy_history{};
+        auto result=calculate(1);
+        // Keep the fallback's FvCB results out of the next ePhoto hints.
+        leaf_history=ephoto_canopy_history{};
+        for(double value:{result.Assim,result.canopy_conductance,result.canopy_transpiration_penman,
+            result.canopy_transpiration_priestly,result.GrossAssim,result.RL,result.Rp,result.Trans,result.whole_plant_gr})
+            if(!std::isfinite(value)) throw std::runtime_error("nonfinite FvCB canopy output");
+        return result;
+    };
+    const auto result=ephoto_with_fvcb_last_resort(primary,fallback,c3_model_type==2.,fallback_used,
+        "scope=whole_canopy exp_id="+std::to_string(exp_id)+" temp="+std::to_string(temp)+" solar="+std::to_string(solar));
+    update(ephoto_fallback_used_op,fallback_used ? 1. : 0.);
 
     update(canopy_assimilation_molar_flux_op, result.Assim);
     update(canopy_conductance_op, result.canopy_conductance);
